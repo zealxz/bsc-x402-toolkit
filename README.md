@@ -14,9 +14,10 @@ Zero-dependency Python/Node.js client, MCP stdio server, and standalone BEP20 US
 ### Free discovery (`HTTP 200`)
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/.well-known/x402` | Machine-readable x402 service manifest |
+| `GET` | `/.well-known/x402` | Machine-readable x402 manifest (`version: 1`, `x402Version: 2`, 6 `resources`) |
 | `GET` | `/x402/health` | Liveness and supported rails |
-| `GET` | `/x402/openapi.json` | OpenAPI schema |
+| `GET` | `/openapi.json` / `/x402/openapi.json` | OpenAPI 3.1 schema (with `x-payment-info`) |
+| `GET` | `/x402/sample` | Sample response shape |
 | `GET` | `/x402/` | Human-readable overview |
 
 ### Paid x402 v2 routes
@@ -26,6 +27,8 @@ Zero-dependency Python/Node.js client, MCP stdio server, and standalone BEP20 US
 | `GET` | `/x402/v1/bsc/tx-verify?tx=0x...&recipient=0x...&token=0x...&min_amount=...` | `$0.01` | `10000000000000000` | `10000` | Live BSC BEP20 `Transfer` receipt verification, confirmations, decoded logs, exact integer check. |
 | `POST` | `/x402/v1/attest/canonical` | `$0.01` | `10000000000000000` | `10000` | RFC-8785 canonical JSON + SHA-256 & Keccak-256 digests + UTC timestamped attestation (max body 16 KiB). |
 | `GET` | `/x402/v1/evm/wallet-profile?address=0x...` | `$0.01` | `10000000000000000` | `10000` | Parallel snapshot across BSC, Ethereum, Base, Polygon, and Arbitrum (EOA/contract, native balance, nonce, USDT/USDC). |
+| `GET` | `/x402/v1/evm/dex-quote?chain=bsc&token_in=0x...&token_out=0x...&amount_in=1` | `$0.005` | `5000000000000000` | `5000` | Live BSC (PancakeSwap V2) / Base (Uniswap V2) gas price + exact integer `getReserves()` swap quote & `price_impact_bps`. |
+| `POST` | `/x402/v1/evm/calldata-preflight` | `$0.005` | `5000000000000000` | `5000` | Pre-sign calldata decoder & risk flags (`UNLIMITED_APPROVE`, `PERMIT2_APPROVE`, `SET_APPROVAL_FOR_ALL`, `permit`, EIP-1967 proxy check; max 8 KiB calldata). |
 
 ## Quickstart: `curl`
 
@@ -69,6 +72,24 @@ curl -sS \
   "https://zhaoyiming.top/x402/v1/evm/wallet-profile?address=0x158ffce9b70365773501f47a849e8226afb08742"
 ```
 
+Live gas & PancakeSwap V2 quote (`$0.005`):
+
+```bash
+curl -sS \
+  -H "PAYMENT-SIGNATURE: <base64-x402-v2-payload>" \
+  "https://zhaoyiming.top/x402/v1/evm/dex-quote?chain=bsc&token_in=0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c&token_out=0x55d398326f99059ff775485246999027b3197955&amount_in=1"
+```
+
+Calldata & Permit2 approval risk preflight (`$0.005`):
+
+```bash
+curl -sS -X POST \
+  -H "Content-Type: application/json" \
+  -H "PAYMENT-SIGNATURE: <base64-x402-v2-payload>" \
+  -d '{"chain":"bsc","to":"0x55d398326f99059ff775485246999027b3197955","data":"0x095ea7b3000000000000000000000000000000000022d473030f116ddee9f6b43ac78ba3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","value_wei":"0"}' \
+  "https://zhaoyiming.top/x402/v1/evm/calldata-preflight"
+```
+
 ## Quickstart: Python
 
 ```python
@@ -104,7 +125,7 @@ PAYMENT_TX="0x<64-hex-bsc-tx-hash>" node examples/quickstart.mjs
 
 ## MCP Server (stdio JSON-RPC 2.0)
 
-`mcp_server.py` exposes all 4 endpoints as MCP tools (`bsc_token_preflight`, `bsc_tx_verify`, `attest_canonical`, `evm_wallet_profile`) using Python stdlib only.
+`mcp_server.py` exposes all 6 endpoints as MCP tools (`bsc_token_preflight`, `bsc_tx_verify`, `attest_canonical`, `evm_wallet_profile`, `evm_dex_quote`, `evm_calldata_preflight`) using Python stdlib only.
 
 Example MCP client config:
 

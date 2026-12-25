@@ -237,7 +237,14 @@ class McpServerTests(unittest.TestCase):
         names = [t["name"] for t in tools_resp["result"]["tools"]]
         self.assertEqual(
             names,
-            ["bsc_token_preflight", "bsc_tx_verify", "attest_canonical", "evm_wallet_profile"],
+            [
+                "bsc_token_preflight",
+                "bsc_tx_verify",
+                "attest_canonical",
+                "evm_wallet_profile",
+                "evm_dex_quote",
+                "evm_calldata_preflight",
+            ],
         )
 
     def test_tools_call_all_four_and_env_secret_not_leaked(self) -> None:
@@ -349,7 +356,61 @@ class McpServerTests(unittest.TestCase):
         replies = [json.loads(line) for line in proc.stdout.splitlines()]
         self.assertEqual(len(replies), 2)
         self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "bsc-x402-toolkit")
-        self.assertEqual(len(replies[1]["result"]["tools"]), 4)
+        self.assertEqual(len(replies[1]["result"]["tools"]), 6)
+
+    def test_v11_client_and_mcp_tools(self) -> None:
+        wbnb = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"
+        sample_cd = "0x095ea7b3" + ("00" * 12) + "000000000022d473030f116ddee9f6b43ac78ba3" + ("ff" * 32)
+        srv, transport = self._make_server(
+            [
+                (200, {}, json.dumps({"gas_gwei": "0.05"}).encode("utf-8")),
+                (200, {}, json.dumps({"verdict": "HIGH_RISK"}).encode("utf-8")),
+            ]
+        )
+        r1 = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {
+                    "name": "evm_dex_quote",
+                    "arguments": {
+                        "chain": "bsc",
+                        "pair_factory": "pancakev2",
+                        "token_in": wbnb,
+                        "token_out": USDT_ADDR,
+                        "amount_in": "1",
+                    },
+                },
+            }
+        )
+        assert r1 is not None and not r1["result"]["isError"]
+        self.assertIn("/x402/v1/evm/dex-quote?", transport.calls[0]["url"])
+        self.assertIn("pair_factory=pancakev2", transport.calls[0]["url"])
+
+        r2 = srv.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 21,
+                "method": "tools/call",
+                "params": {
+                    "name": "evm_calldata_preflight",
+                    "arguments": {"chain": "bsc", "to": USDT_ADDR, "data": sample_cd, "value_wei": "0"},
+                },
+            }
+        )
+        assert r2 is not None and not r2["result"]["isError"]
+        self.assertEqual(transport.calls[1]["method"], "POST")
+        self.assertEqual(json.loads(transport.calls[1]["body"].decode("utf-8"))["to"], USDT_ADDR)
+
+        with self.assertRaises(ValueError):
+            srv.client.evm_dex_quote(wbnb, USDT_ADDR, amount_in="1", amount_in_raw="10")
+        with self.assertRaises(ValueError):
+            srv.client.evm_calldata_preflight("bsc", USDT_ADDR, "0x09 5e")
+        with self.assertRaises(ValueError):
+            srv.client.evm_calldata_preflight("solana", USDT_ADDR, "0x")
+        with self.assertRaises(ValueError):
+            srv.client.evm_calldata_preflight("bsc", USDT_ADDR, "0x" + ("ab" * (8 * 1024 + 1)))
 
 
 class VerifyBep20ReceiptTests(unittest.TestCase):

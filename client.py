@@ -32,7 +32,13 @@ DEFAULT_TIMEOUT_SECONDS = 15.0
 
 _ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _TX_HASH_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
+_CALLDATA_RE = re.compile(r"^0x(?:[0-9a-fA-F]{2})*$")
+_NON_NEG_INT_RE = re.compile(r"^\d+$")
 _DECIMAL_STR_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_DEX_CHAINS = frozenset({"bsc", "base"})
+_DEX_FACTORIES = frozenset({"pancakev2", "univ2"})
+_CALLDATA_CHAINS = frozenset({"bsc", "base", "eth"})
+MAX_CALLDATA_HEX_CHARS = 2 + (8 * 1024 * 2)  # 8 KiB binary calldata + 0x prefix
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -177,6 +183,26 @@ def validate_decimal_amount(amount: str | Decimal, field_name: str = "min_amount
     if Decimal(text) <= 0:
         raise ValueError(f"{field_name} must be greater than zero")
     return text
+
+
+def validate_non_neg_int_str(value: str, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a non-negative integer string")
+    cleaned = value.strip()
+    if not _NON_NEG_INT_RE.match(cleaned):
+        raise ValueError(f"{field_name} must contain digits only")
+    return cleaned
+
+
+def validate_calldata(data: str) -> str:
+    if not isinstance(data, str):
+        raise ValueError("data must be a hex string")
+    cleaned = data.strip()
+    if len(cleaned) > MAX_CALLDATA_HEX_CHARS:
+        raise ValueError("data exceeds 8 KiB calldata limit")
+    if not _CALLDATA_RE.match(cleaned):
+        raise ValueError("data must match 0x followed by an even number of hex chars (no whitespace)")
+    return cleaned.lower()
 
 
 def decode_b64_json_header(value: str | None) -> dict[str, Any] | None:
@@ -405,5 +431,70 @@ class NovaX402Client:
             "GET",
             "/x402/v1/evm/wallet-profile",
             params={"address": norm_addr},
+            payment=payment,
+        )
+
+    def evm_dex_quote(
+        self,
+        token_in: str,
+        token_out: str,
+        *,
+        chain: str = "bsc",
+        pair_factory: str | None = None,
+        amount_in: str | Decimal | None = None,
+        amount_in_raw: str | None = None,
+        payment: PaymentCredentials | None = None,
+    ) -> ApiResponse:
+        """Fetch live BSC/Base gas price and exact integer V2 DEX swap quote ($0.005)."""
+        if amount_in is not None and amount_in_raw is not None:
+            raise ValueError("provide either amount_in or amount_in_raw, not both")
+        norm_chain = chain.strip().lower()
+        if norm_chain not in _DEX_CHAINS:
+            raise ValueError("chain must be 'bsc' or 'base'")
+        params: dict[str, str] = {
+            "chain": norm_chain,
+            "token_in": validate_address(token_in, "token_in"),
+            "token_out": validate_address(token_out, "token_out"),
+        }
+        if pair_factory is not None:
+            norm_fac = pair_factory.strip().lower()
+            if norm_fac not in _DEX_FACTORIES:
+                raise ValueError("pair_factory must be 'pancakev2' or 'univ2'")
+            params["pair_factory"] = norm_fac
+        if amount_in is not None:
+            params["amount_in"] = validate_decimal_amount(amount_in, "amount_in")
+        if amount_in_raw is not None:
+            params["amount_in_raw"] = validate_non_neg_int_str(amount_in_raw, "amount_in_raw")
+        return self._request(
+            "GET",
+            "/x402/v1/evm/dex-quote",
+            params=params,
+            payment=payment,
+        )
+
+    def evm_calldata_preflight(
+        self,
+        chain: str,
+        to: str,
+        data: str,
+        *,
+        value_wei: str = "0",
+        payment: PaymentCredentials | None = None,
+    ) -> ApiResponse:
+        """Decode EVM calldata and inspect Permit2/approval/upgrade risk flags ($0.005)."""
+        norm_chain = chain.strip().lower()
+        if norm_chain not in _CALLDATA_CHAINS:
+            raise ValueError("chain must be 'bsc', 'base', or 'eth'")
+        body = {
+            "chain": norm_chain,
+            "to": validate_address(to, "to"),
+            "data": validate_calldata(data),
+            "value_wei": validate_non_neg_int_str(value_wei, "value_wei"),
+        }
+        return self._request(
+            "POST",
+            "/x402/v1/evm/calldata-preflight",
+            json_body=body,
+            max_body_bytes=MAX_ATTEST_BODY_BYTES,
             payment=payment,
         )

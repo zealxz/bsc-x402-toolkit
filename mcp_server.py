@@ -155,6 +155,83 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "evm_dex_quote",
+        "description": (
+            "Get live BSC (PancakeSwap V2) or Base (Uniswap V2) gas price and exact "
+            "integer constant-product swap quote from on-chain getReserves() ($0.005 "
+            "via x402 v2 or direct X-Payment-Tx), including price_impact_bps. If unpaid, "
+            "returns HTTP 402 payment requirements."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "type": "string",
+                    "enum": ["bsc", "base"],
+                    "description": "Target chain ('bsc' or 'base'; default 'bsc').",
+                },
+                "pair_factory": {
+                    "type": "string",
+                    "enum": ["pancakev2", "univ2"],
+                    "description": "Optional V2 factory override ('pancakev2' on BSC, 'univ2' on Base).",
+                },
+                "token_in": {
+                    "type": "string",
+                    "description": "Input token address (0x + 40 hex chars).",
+                },
+                "token_out": {
+                    "type": "string",
+                    "description": "Output token address (0x + 40 hex chars).",
+                },
+                "amount_in": {
+                    "type": "string",
+                    "description": "Optional decimal input amount string (mutually exclusive with amount_in_raw).",
+                },
+                "amount_in_raw": {
+                    "type": "string",
+                    "description": "Optional raw integer input amount string (mutually exclusive with amount_in).",
+                },
+                **_PAYMENT_INPUT_PROPERTIES,
+            },
+            "required": ["token_in", "token_out"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "evm_calldata_preflight",
+        "description": (
+            "Pre-sign EVM calldata decoder and risk scanner across BSC, Base, and "
+            "Ethereum ($0.005 via x402 v2 or direct X-Payment-Tx): selector decode, "
+            "UNLIMITED_APPROVE, PERMIT2_APPROVE, SET_APPROVAL_FOR_ALL, EIP-2612 permit, "
+            "upgrade/ownership flags, and target EIP-1967 proxy check. Max 8 KiB calldata."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chain": {
+                    "type": "string",
+                    "enum": ["bsc", "base", "eth"],
+                    "description": "Target chain ('bsc', 'base', or 'eth').",
+                },
+                "to": {
+                    "type": "string",
+                    "description": "Target contract address (0x + 40 hex chars).",
+                },
+                "data": {
+                    "type": "string",
+                    "description": "ABI-encoded calldata hex (0x + even hex chars, no whitespace, max 8 KiB).",
+                },
+                "value_wei": {
+                    "type": "string",
+                    "description": "Optional msg.value in wei as non-negative integer string (default '0').",
+                },
+                **_PAYMENT_INPUT_PROPERTIES,
+            },
+            "required": ["chain", "to", "data"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 _TOOL_NAMES = {tool["name"] for tool in TOOLS}
@@ -224,7 +301,7 @@ def _jsonrpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
 
 
 class McpServer:
-    """Stateless JSON-RPC 2.0 handler for the 4 Nova x402 v2 tools."""
+    """Stateless JSON-RPC 2.0 handler for the 6 Nova x402 v2 tools."""
 
     def __init__(
         self,
@@ -262,6 +339,24 @@ class McpServer:
             resp = self.client.attest_canonical(arguments["payload"], payment=payment)
         elif name == "evm_wallet_profile":
             resp = self.client.evm_wallet_profile(arguments.get("address", ""), payment=payment)
+        elif name == "evm_dex_quote":
+            resp = self.client.evm_dex_quote(
+                arguments.get("token_in", ""),
+                arguments.get("token_out", ""),
+                chain=arguments.get("chain", "bsc"),
+                pair_factory=arguments.get("pair_factory"),
+                amount_in=arguments.get("amount_in"),
+                amount_in_raw=arguments.get("amount_in_raw"),
+                payment=payment,
+            )
+        elif name == "evm_calldata_preflight":
+            resp = self.client.evm_calldata_preflight(
+                arguments.get("chain", ""),
+                arguments.get("to", ""),
+                arguments.get("data", ""),
+                value_wei=arguments.get("value_wei", "0"),
+                payment=payment,
+            )
         else:  # pragma: no cover - guarded by _TOOL_NAMES
             raise KeyError(f"unknown tool: {name}")
         return _format_tool_result(resp)
