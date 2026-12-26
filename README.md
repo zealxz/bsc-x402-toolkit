@@ -145,6 +145,17 @@ Example MCP client config:
 
 Optional env vars for pre-attached payments: `NOVA_PAYMENT_SIGNATURE`, `NOVA_PAYMENT_TX`, `NOVA_PAYMENT_LOG_INDEX`, `NOVA_PAYMENT_INVOICE`. Payment header values are never logged.
 
+### Running with Docker (non-root)
+
+```bash
+docker build -t bsc-x402-toolkit .
+docker run -i --rm \
+  -e NOVA_X402_BASE_URL=https://zhaoyiming.top \
+  bsc-x402-toolkit
+```
+
+The container uses `python:3.12-slim`, copies only `client.py`, `mcp_server.py`, and `pyproject.toml`, and runs as non-root UID/GID `65532:65532`.
+
 ## Standalone BEP20 USDT Receipt Verifier
 
 Verify a BSC BEP20 USDT transfer directly against public BSC RPC fallbacks using exact integer wei math (zero floats):
